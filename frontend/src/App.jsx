@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 
-const API = "http://localhost:8000";
+const API = "/api";
 
 const badge = {
   processing: "bg-amber-100 text-amber-800 animate-pulse",
+  transcribed: "bg-sky-100 text-sky-800 animate-pulse",
   done: "bg-emerald-100 text-emerald-800",
   failed: "bg-red-100 text-red-800",
 };
@@ -20,7 +21,7 @@ export default function App() {
 
   // poll only while something is still processing
   useEffect(() => {
-    if (!meetings.some((m) => m.status === "processing")) return;
+    if (!meetings.some((m) => m.status === "processing" || m.status === "transcribed")) return;
     const t = setInterval(load, 2000);
     return () => clearInterval(t);
   }, [meetings]);
@@ -35,6 +36,20 @@ export default function App() {
     const m = await fetch(`${API}/meetings`, { method: "POST", body }).then((r) => r.json());
     setUploading(false);
     setSelectedId(m.id);
+    load();
+  }
+
+  async function toggleItem(item) {
+    await fetch(`${API}/action-items/${item.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ done: !item.done }),
+    });
+    load();
+  }
+
+  async function retry(id) {
+    await fetch(`${API}/meetings/${id}/retry`, { method: "POST" });
     load();
   }
 
@@ -70,11 +85,23 @@ export default function App() {
 
         <section className="rounded-xl border bg-white p-6 md:col-span-2">
           {!selected && <p className="text-slate-500">Select or upload a meeting.</p>}
-          {selected?.status === "failed" && <p className="text-red-600">{selected.error}</p>}
+          {selected?.status === "failed" && (
+            <div className="mb-4 flex items-center gap-3">
+              <p className="flex-1 text-red-600">{selected.error}</p>
+              {selected.transcript && (
+                <button
+                  onClick={() => retry(selected.id)}
+                  className="rounded-lg border border-indigo-600 px-3 py-1 text-sm text-indigo-600 transition hover:bg-indigo-50"
+                >
+                  Retry summary
+                </button>
+              )}
+            </div>
+          )}
           {selected?.summary && (
             <div className="space-y-6">
               <Block title="Summary"><p>{selected.summary.summary}</p></Block>
-              <Block title="Action items"><List items={selected.summary.action_items} /></Block>
+              <Block title="Action items"><ActionItemsList items={selected.summary.action_items} /></Block>
               <Block title="Decisions"><List items={selected.summary.decisions} /></Block>
             </div>
           )}
@@ -100,4 +127,29 @@ const Block = ({ title, children }) => (
 const List = ({ items }) =>
   items.length === 0 ? <p className="text-slate-400">None</p> : (
     <ul className="list-disc space-y-1 pl-5">{items.map((i, n) => <li key={n}>{i}</li>)}</ul>
+  );
+
+const ActionItemsList = ({ items }) =>
+  items.length === 0 ? <p className="text-slate-400">None</p> : (
+    <ul className="space-y-2">
+      {items.map((a) => (
+        <li key={a.id} className="flex flex-wrap items-start gap-3">
+          <input
+            type="checkbox"
+            checked={a.done}
+            onChange={() => toggleItem(a)}
+            className="mt-1 h-4 w-4 accent-indigo-600"
+          />
+          <span className={`flex-1 transition ${a.done ? "text-slate-400 line-through" : ""}`}>
+            {a.task}
+          </span>
+          {a.owner && (
+            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs text-indigo-700">{a.owner}</span>
+          )}
+          {a.due && (
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{a.due}</span>
+          )}
+        </li>
+      ))}
+    </ul>
   );

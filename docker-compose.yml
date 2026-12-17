@@ -1,0 +1,70 @@
+x-app: &app
+  build: ./backend
+  env_file: ./backend/.env
+  environment:
+    DATABASE_URL: postgresql+psycopg://meetingmind:meetingmind@db:5432/meetingmind
+    REDIS_URL: redis://redis:6379/0
+    HF_HOME: /models
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: meetingmind
+      POSTGRES_PASSWORD: meetingmind
+      POSTGRES_DB: meetingmind
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meetingmind"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    <<: *app
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/app/data/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      retries: 10
+
+  transcriber:
+    <<: *app
+    command: celery -A app.celery_app worker -Q transcription -c 1 -n transcriber@%h --loglevel=info
+    volumes:
+      - uploads:/app/data/uploads
+      - whisper_models:/models
+
+  summarizer:
+    <<: *app
+    command: celery -A app.celery_app worker -Q summary -c 2 -n summarizer@%h --loglevel=info
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  uploads:
+  whisper_models:
